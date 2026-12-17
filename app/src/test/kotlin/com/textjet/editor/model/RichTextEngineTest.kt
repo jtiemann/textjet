@@ -157,4 +157,44 @@ class RichTextEngineTest {
         assertEquals(26, stats.characters)
         assertEquals(2, stats.lines)
     }
+
+    @Test
+    fun rtfImportNeverAllowsInPlaceHtmlOverwrite() {
+        val rtf = """{\rtf1\ansi\b Hello\b0}"""
+        val result = DocumentSerializer.deserializeWithFormat(rtf, "Notes.rtf")
+
+        assertEquals(SourceFormat.RTF, result.sourceFormat)
+        assertEquals(DocumentMode.RICH_TEXT, result.document.mode)
+        assertFalse(
+            DocumentSerializer.canSaveInPlace(
+                fileName = "Notes.rtf",
+                uriString = "content://provider/document/Notes.rtf",
+                mode = DocumentMode.RICH_TEXT,
+            ),
+        )
+        assertEquals(
+            "Notes.html",
+            DocumentSerializer.suggestedSaveFileName("Notes.rtf", DocumentMode.RICH_TEXT),
+        )
+    }
+
+    @Test
+    fun canSaveInPlaceMatchesSerializedFormat() {
+        val uri = "content://provider/document/1"
+
+        assertTrue(DocumentSerializer.canSaveInPlace("Notes.html", uri, DocumentMode.RICH_TEXT))
+        assertTrue(DocumentSerializer.canSaveInPlace("Notes.htm", uri, DocumentMode.RICH_TEXT))
+        assertFalse(DocumentSerializer.canSaveInPlace("Notes.rtf", uri, DocumentMode.RICH_TEXT))
+        assertFalse(DocumentSerializer.canSaveInPlace("Notes.txt", uri, DocumentMode.RICH_TEXT))
+        assertFalse(DocumentSerializer.canSaveInPlace("Notes.html", null, DocumentMode.RICH_TEXT))
+
+        assertTrue(DocumentSerializer.canSaveInPlace("Notes.txt", uri, DocumentMode.PLAIN_TEXT))
+        assertTrue(DocumentSerializer.canSaveInPlace("README.md", uri, DocumentMode.PLAIN_TEXT))
+        assertFalse(DocumentSerializer.canSaveInPlace("Notes.rtf", uri, DocumentMode.PLAIN_TEXT))
+        assertFalse(DocumentSerializer.canSaveInPlace("Notes.html", uri, DocumentMode.PLAIN_TEXT))
+
+        assertEquals("Notes.txt", DocumentSerializer.suggestedSaveFileName("Notes.rtf", DocumentMode.PLAIN_TEXT))
+        assertEquals("README.md", DocumentSerializer.suggestedSaveFileName("README.md", DocumentMode.PLAIN_TEXT))
+        assertEquals("Notes.html", DocumentSerializer.suggestedSaveFileName("Notes.html", DocumentMode.RICH_TEXT))
+    }
 }

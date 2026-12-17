@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.textjet.editor.data.DocumentStorage
 import com.textjet.editor.data.SavedDraft
 import com.textjet.editor.model.DocumentMode
+import com.textjet.editor.model.DocumentSerializer
 import com.textjet.editor.model.EditorFontFamily
 import com.textjet.editor.model.EditorUiState
 import com.textjet.editor.model.FindReplaceState
@@ -14,6 +15,7 @@ import com.textjet.editor.model.InlineStyle
 import com.textjet.editor.model.PendingAction
 import com.textjet.editor.model.RichTextDocument
 import com.textjet.editor.model.RichTextEngine
+import com.textjet.editor.model.SourceFormat
 import com.textjet.editor.model.TextAlignment
 import com.textjet.editor.ui.theme.ThemePreference
 import kotlinx.coroutines.Dispatchers
@@ -638,11 +640,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 lastTypingEditMs = 0L
 
                 val doc = loaded.document
+                val importedFromRtf = loaded.sourceFormat == SourceFormat.RTF
+                val targetName = if (importedFromRtf) {
+                    DocumentSerializer.suggestedSaveFileName(loaded.displayName, doc.mode)
+                } else {
+                    loaded.displayName
+                }
+                val targetUri = if (
+                    !importedFromRtf &&
+                    DocumentSerializer.canSaveInPlace(targetName, loaded.uriString, doc.mode)
+                ) {
+                    loaded.uriString
+                } else {
+                    null
+                }
+                val message = if (importedFromRtf) {
+                    "Imported ${loaded.displayName} (Save will create a new .html file)"
+                } else {
+                    "Opened ${loaded.displayName}"
+                }
+
                 _uiState.update { state ->
                     state.copy(
                         document = doc,
-                        documentName = loaded.displayName,
-                        documentUri = loaded.uriString,
+                        documentName = targetName,
+                        documentUri = targetUri,
                         isDirty = false,
                         selectionStart = 0,
                         selectionEnd = 0,
@@ -653,7 +675,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         findReplace = FindReplaceState(),
                         stats = RichTextEngine.computeStats(doc.text),
                         showUnsavedDialogFor = null,
-                        statusMessage = "Opened ${loaded.displayName}",
+                        statusMessage = message,
                     )
                 }
                 scheduleDraftSave()
@@ -692,9 +714,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         scheduleDraftSave()
     }
 
+    fun canSaveInPlace(): Boolean {
+        val state = _uiState.value
+        return DocumentSerializer.canSaveInPlace(
+            fileName = state.documentName,
+            uriString = state.documentUri,
+            mode = state.document.mode,
+        )
+    }
+
+    fun suggestedSaveFileName(): String {
+        val state = _uiState.value
+        return DocumentSerializer.suggestedSaveFileName(state.documentName, state.document.mode)
+    }
+
     fun saveToExistingUri(onNeedSaveAs: () -> Unit) {
         val uriString = _uiState.value.documentUri
-        if (uriString.isNullOrBlank()) {
+        if (!canSaveInPlace() || uriString.isNullOrBlank()) {
             onNeedSaveAs()
             return
         }
@@ -748,11 +784,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun renameDocument(newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
-        val ext = _uiState.value.document.mode.defaultExtension
-        val finalName = if (trimmed.contains('.')) trimmed else "$trimmed.$ext"
-        _uiState.update {
-            it.copy(
+        val mode = _uiState.value.document.mode
+        val finalName = DocumentSerializer.suggestedSaveFileName(trimmed, mode)
+        _uiState.update { state ->
+            val keepUri = DocumentSerializer.canSaveInPlace(finalName, state.documentUri, mode)
+            state.copy(
                 documentName = finalName,
+                documentUri = if (keepUri) state.documentUri else null,
                 showDocumentInfoDialog = false,
             )
         }

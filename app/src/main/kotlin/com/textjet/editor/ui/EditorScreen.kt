@@ -100,9 +100,7 @@ fun TextJetEditorRoute(
         )
     }
 
-    val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*"),
-    ) { uri: Uri? ->
+    val handleCreateDocumentResult: (Uri?) -> Unit = { uri ->
         val nextAction = postSaveAction
         postSaveAction = null
         if (uri != null) {
@@ -116,14 +114,28 @@ fun TextJetEditorRoute(
         }
     }
 
+    val createHtmlDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(DocumentMode.RICH_TEXT.mimeType),
+        onResult = handleCreateDocumentResult,
+    )
+
+    val createPlainTextDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(DocumentMode.PLAIN_TEXT.mimeType),
+        onResult = handleCreateDocumentResult,
+    )
+
     val launchSaveAs: (PendingAction?) -> Unit = { followUp ->
         postSaveAction = followUp
-        createDocumentLauncher.launch(uiState.documentName)
+        val suggestedName = viewModel.suggestedSaveFileName()
+        when (uiState.document.mode) {
+            DocumentMode.RICH_TEXT -> createHtmlDocumentLauncher.launch(suggestedName)
+            DocumentMode.PLAIN_TEXT -> createPlainTextDocumentLauncher.launch(suggestedName)
+        }
     }
 
     val saveOrSaveAs: (PendingAction?) -> Unit = { followUp ->
         val existingUri = uiState.documentUri
-        if (existingUri.isNullOrBlank()) {
+        if (!viewModel.canSaveInPlace() || existingUri.isNullOrBlank()) {
             launchSaveAs(followUp)
         } else {
             viewModel.saveToUri(Uri.parse(existingUri)) {

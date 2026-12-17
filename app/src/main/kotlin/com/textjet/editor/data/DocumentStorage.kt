@@ -9,6 +9,7 @@ import com.textjet.editor.model.DocumentSerializer
 import com.textjet.editor.model.EditorFontFamily
 import com.textjet.editor.model.InlineStyle
 import com.textjet.editor.model.RichTextDocument
+import com.textjet.editor.model.SourceFormat
 import com.textjet.editor.model.StyleRun
 import com.textjet.editor.model.TextAlignment
 import com.textjet.editor.ui.theme.ThemePreference
@@ -20,6 +21,7 @@ data class LoadedFile(
     val document: RichTextDocument,
     val displayName: String,
     val uriString: String,
+    val sourceFormat: SourceFormat,
 )
 
 data class SavedDraft(
@@ -48,11 +50,12 @@ class DocumentStorage(private val context: Context) {
             stream.bufferedReader(Charsets.UTF_8).readText()
         } ?: error("Unable to open file for reading.")
 
-        val document = DocumentSerializer.deserialize(rawText, displayName)
+        val deserialized = DocumentSerializer.deserializeWithFormat(rawText, displayName)
         LoadedFile(
-            document = document,
+            document = deserialized.document,
             displayName = displayName,
             uriString = uri.toString(),
+            sourceFormat = deserialized.sourceFormat,
         )
     }
 
@@ -187,12 +190,19 @@ class DocumentStorage(private val context: Context) {
             defaultFontFamily = defaultFontFamily,
         )
 
+        val rawName = root.optString("documentName", "Untitled.${mode.defaultExtension}")
         val uriRaw = if (root.isNull("documentUri")) null else root.optString("documentUri").ifBlank { null }
+        val safeUri = if (DocumentSerializer.canSaveInPlace(rawName, uriRaw, mode)) uriRaw else null
+        val safeName = if (safeUri == null && DocumentSerializer.isRtfFileName(rawName)) {
+            DocumentSerializer.suggestedSaveFileName(rawName, mode)
+        } else {
+            rawName
+        }
 
         SavedDraft(
             document = doc,
-            documentName = root.optString("documentName", "Untitled.${mode.defaultExtension}"),
-            documentUri = uriRaw,
+            documentName = safeName,
+            documentUri = safeUri,
             isDirty = root.optBoolean("isDirty", false),
             wordWrap = root.optBoolean("wordWrap", true),
             themePreference = themePref,

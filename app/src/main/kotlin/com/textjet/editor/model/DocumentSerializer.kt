@@ -1,5 +1,16 @@
 package com.textjet.editor.model
 
+enum class SourceFormat {
+    PLAIN_TEXT,
+    HTML,
+    RTF,
+}
+
+data class DeserializedDocument(
+    val document: RichTextDocument,
+    val sourceFormat: SourceFormat,
+)
+
 /**
  * Pure-Kotlin serializer for TextJet documents:
  * - Plain Text (.txt, .md, etc.)
@@ -472,20 +483,71 @@ object DocumentSerializer {
     }
 
     /**
-     * Loads any opened file content into a [RichTextDocument] based on file extension or sniffing.
+     * Loads any opened file content into a [DeserializedDocument] with its detected [SourceFormat].
      */
-    fun deserialize(content: String, fileName: String?): RichTextDocument {
-        val ext = fileName?.substringAfterLast('.', "")?.lowercase()
+    fun deserializeWithFormat(content: String, fileName: String?): DeserializedDocument {
         val trimmed = content.trimStart()
         return when {
-            ext == "rtf" || trimmed.startsWith("{\\rtf") -> fromRtf(content)
-            ext == "html" || ext == "htm" ||
+            isRtfFileName(fileName) || trimmed.startsWith("{\\rtf") ->
+                DeserializedDocument(fromRtf(content), SourceFormat.RTF)
+            isHtmlFileName(fileName) ||
                 trimmed.startsWith("<!DOCTYPE html", ignoreCase = true) ||
-                trimmed.startsWith("<html", ignoreCase = true) -> fromHtml(content)
-            else -> RichTextDocument(
-                text = content.replace("\r\n", "\n"),
-                mode = DocumentMode.PLAIN_TEXT,
+                trimmed.startsWith("<html", ignoreCase = true) ->
+                DeserializedDocument(fromHtml(content), SourceFormat.HTML)
+            else -> DeserializedDocument(
+                RichTextDocument(
+                    text = content.replace("\r\n", "\n"),
+                    mode = DocumentMode.PLAIN_TEXT,
+                ),
+                SourceFormat.PLAIN_TEXT,
             )
+        }
+    }
+
+    /**
+     * Loads any opened file content into a [RichTextDocument] based on file extension or sniffing.
+     */
+    fun deserialize(content: String, fileName: String?): RichTextDocument =
+        deserializeWithFormat(content, fileName).document
+
+    fun isRtfFileName(fileName: String?): Boolean {
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase()
+        return ext == "rtf"
+    }
+
+    fun isHtmlFileName(fileName: String?): Boolean {
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase()
+        return ext == "html" || ext == "htm"
+    }
+
+    /**
+     * Returns true only when overwriting [uriString] in place is guaranteed to match the
+     * serialized output format of [mode]. In particular, imported `.rtf` files are never
+     * overwritten with HTML or plain text.
+     */
+    fun canSaveInPlace(fileName: String, uriString: String?, mode: DocumentMode): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return when (mode) {
+            DocumentMode.RICH_TEXT -> isHtmlFileName(fileName)
+            DocumentMode.PLAIN_TEXT -> !isRtfFileName(fileName) && !isHtmlFileName(fileName)
+        }
+    }
+
+    /**
+     * Computes a safe filename for Save As that matches the serialized output format of [mode].
+     */
+    fun suggestedSaveFileName(fileName: String, mode: DocumentMode): String {
+        val trimmed = fileName.trim().ifEmpty { "Untitled.${mode.defaultExtension}" }
+        val base = trimmed.substringBeforeLast('.', trimmed).ifEmpty { "Untitled" }
+        return when (mode) {
+            DocumentMode.RICH_TEXT -> if (isHtmlFileName(trimmed)) trimmed else "$base.${mode.defaultExtension}"
+            DocumentMode.PLAIN_TEXT -> {
+                if (isRtfFileName(trimmed) || isHtmlFileName(trimmed) || !trimmed.contains('.')) {
+                    "$base.${mode.defaultExtension}"
+                } else {
+                    trimmed
+                }
+            }
         }
     }
 
